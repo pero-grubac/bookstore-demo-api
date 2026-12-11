@@ -22,12 +22,10 @@
 
 ## 🌐 Live demo
 
-<!-- FRONTEND_URL and API_URL are replaced with the real addresses at launch. -->
-
 | | |
 |---|---|
-| 🛍️ **Bookshop** (the frontend, [bookstore-demo-web](https://github.com/pero-grubac/bookstore-demo-web)) | [FRONTEND_URL](FRONTEND_URL) |
-| 📖 **API docs** (Swagger UI) | [API_URL/docs](API_URL/docs) |
+| 🛍️ **Bookshop** (the frontend, [bookstore-demo-web](https://github.com/pero-grubac/bookstore-demo-web)) | [pero-grubac.github.io/bookstore-demo-web](https://pero-grubac.github.io/bookstore-demo-web/) |
+| 📖 **API docs** (Swagger UI) | [bookstore-demo-api.onrender.com/docs](https://bookstore-demo-api.onrender.com/docs) |
 
 - **Accounts:** `demo.customer1@example.com` … `demo.customer5@example.com` and `demo.admin@example.com`, all with the password **`bookstore-demo`**. The bookshop signs you in with one click; in Swagger, click **Authorize** and enter the e-mail as *username*.
 - **The first request can take about a minute.** The API runs on Render's free plan and sleeps after 15 minutes without visitors.
