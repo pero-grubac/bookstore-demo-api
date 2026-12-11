@@ -10,7 +10,7 @@
 ![Redis](https://img.shields.io/badge/Redis-7-FF4438?logo=redis&logoColor=white)
 ![Celery](https://img.shields.io/badge/Celery-5.7-37814A?logo=celery&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-56_passing-2EA44F?logo=pytest&logoColor=white)
+![Tests](https://img.shields.io/badge/tests-347_passing-2EA44F?logo=pytest&logoColor=white)
 
 **A REST API for an online bookstore: catalog, JWT accounts, orders that reserve stock, and confirmation emails sent by a background worker.**
 
@@ -84,7 +84,7 @@ After logging in, `GET /books` returns the catalog with authors and categories. 
 | | `POST`, `PATCH`, `DELETE /categories/{id}` | admin |
 | **Customers** | `GET /customers/me`, `PATCH /customers/me` | logged in |
 | | `GET /customers`, `GET /customers/{id}` | admin |
-| **Orders** | `POST /orders`, `GET /orders`, `GET /orders/{id}`, `POST /orders/{id}/cancel` | logged in (own orders) |
+| **Orders** | `POST /orders`, `GET /orders?status=`, `GET /orders/{id}`, `POST /orders/{id}/cancel` | logged in (own orders; admins see all, with the customer's name and masked e-mail) |
 | | `PATCH /orders/{id}/status` | admin |
 | **E-mails** | `GET /emails`, `GET /emails/{id}` | logged in (own e-mails; admins see all, addresses masked) |
 
@@ -234,7 +234,8 @@ Each setting is taken from the first of these that has it: an environment variab
 | `CACHE_TTL_SECONDS` | `60` | How long a book stays cached |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | `admin@bookstore.dev`, `admin12345` | Admin account created by the seed |
 | `ENVIRONMENT` | `development` | `production` requires a strong `SECRET_KEY` and an encrypted database connection, and refuses `MIGRATE_ON_START` |
-| `DEMO_MODE` | `false` | Public live demo: e-mails are recorded in `sent_emails`, SMTP is never used |
+| `DEMO_MODE` | `false` | Public live demo: registration off, text rules, order limits and caps, rate limits and a body size limit; e-mails are recorded in `sent_emails`, SMTP is never used |
+| `DEMO_*` | see [`config.py`](app/core/config.py) | The demo limits: quantity per book (3), books per order (5), open orders per account (15), orders per account (40), per IP (10) and in total (200) between resets, new authors / books / categories (30 / 30 / 15), a demo admin's stock (10–500) and price (1–200) range, sign-ins (10) and writes (30) per IP per minute, body size (16 KB), demo token lifetime (60 min) |
 | `CORS_ORIGINS` | – | Browser origins allowed to call the API, comma-separated; any `localhost` port is allowed in development |
 | `DATABASE_SSLMODE` | – | libpq SSL mode, e.g. `require` |
 | `DATABASE_PREPARED_STATEMENTS` | `true` | Set to `false` behind a transaction-mode pooler (PgBouncer) |
@@ -298,6 +299,9 @@ pre-commit install   # run them on every commit
 | E-mail outbox | 11 | In demo mode the task records the e-mail and never touches SMTP (SMTP itself refuses); outside demo mode nothing is recorded; customers read only their own e-mails, admins all with masked addresses; address masking |
 | Health | 4 | All services up; Redis and broker down is `degraded` with `200`; database down is `503`; `/` redirects to an absolute Swagger URL |
 | Configuration | 18 | `postgres://` URLs, CORS origin parsing, production checks (secret key, SSL), pool and prepared-statement options, CORS allows only the configured origins (and localhost in development) |
+| Role matrix | 231 | Every endpoint called by an anonymous visitor, a demo customer, a demo admin, a customer, an admin, a forged token and an expired token, in demo mode; a `403` also checks the reason (demo rule or missing role) |
+| Demo rules | 52 | Token `demo` claim and lifetime, the server trusts the database not the claim, other algorithms rejected; text rules (links, e-mail addresses, phone numbers, HTML, blocklist in Latin and Cyrillic, lengths) and that stored text can still be read; demo admin stock and price ranges, demo-created rows; order limits and caps per account, IP and in total, and a reset starting a new window; catalog caps; rate limits and body size; masking; status filter; everything off without demo mode |
+| Cache and queue | 8 | Renaming an author or a category, or deleting a category, refreshes cached books; an outdated cache entry is a miss; an order doesn't wait for a broker that is down, and the broker is retried after a pause |
 | Smoke test | – | On the real stack: health, `alembic check` on PostgreSQL, seed, `401` without a token, login, books, a new order, and its email arriving in Mailpit through the worker |
 
 The unit tests run on SQLite in memory, with Redis disabled and the Celery queue mocked, so they need no services. The smoke test covers everything those mocks replace.
