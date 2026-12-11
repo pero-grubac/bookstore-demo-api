@@ -10,9 +10,12 @@ services:
   api:
     build: .
     image: bookstore-api
+    command: ["bash", "docker/start.sh", "api"]
     ports:
       - "8000:8000"
-    environment: *app-env
+    environment:
+      <<: *app-env
+      MIGRATE_ON_START: "true" # development only; refused in production
     depends_on:
       db:
         condition: service_healthy
@@ -22,7 +25,7 @@ services:
   worker:
     image: bookstore-api # same image as the api, built by the api service
     pull_policy: never
-    command: celery -A app.worker:celery_app worker --loglevel=info --concurrency=2
+    command: ["bash", "docker/start.sh", "worker"]
     environment: *app-env
     depends_on:
       db:
