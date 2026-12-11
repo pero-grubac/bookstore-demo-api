@@ -13,6 +13,7 @@ from app.features.authors.router import router as authors_router
 from app.features.books.router import router as books_router
 from app.features.categories.router import router as categories_router
 from app.features.customers.router import router as customers_router
+from app.features.emails.router import router as emails_router
 from app.features.orders.router import router as orders_router
 
 DESCRIPTION = """
@@ -31,6 +32,7 @@ TAGS_METADATA = [
     {"name": "Categories", "description": "Book genres / categories."},
     {"name": "Customers", "description": "Customer profiles."},
     {"name": "Orders", "description": "Placing and managing orders."},
+    {"name": "E-mails", "description": "E-mails the worker sent (demo outbox)."},
 ]
 
 app = FastAPI(
@@ -49,6 +51,7 @@ for router in (
     categories_router,
     customers_router,
     orders_router,
+    emails_router,
 ):
     app.include_router(router)
 

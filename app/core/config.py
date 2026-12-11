@@ -6,6 +6,9 @@ class Settings(BaseSettings):
 
     PROJECT_NAME: str = "Bookstore API"
 
+    # Public live demo: no SMTP, e-mails are recorded in `sent_emails` instead.
+    DEMO_MODE: bool = False
+
     DATABASE_URL: str = (
         "postgresql+psycopg://bookstore:bookstore@localhost:5432/bookstore"
     )
@@ -16,7 +19,7 @@ class Settings(BaseSettings):
     # Celery uses a separate Redis database from the cache.
     CELERY_BROKER_URL: str = "redis://localhost:6379/1"
 
-    # Mailpit in development (no auth / TLS).
+    # Mailpit in development (no auth / TLS). Never used in demo mode.
     SMTP_HOST: str = "localhost"
     SMTP_PORT: int = 1025
     MAIL_FROM: str = "Bookstore <orders@bookstore.dev>"

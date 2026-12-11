@@ -3,8 +3,8 @@ import smtplib
 from html import escape
 
 from app.core.database import SessionLocal
-from app.core.email import send_email
 from app.features.customers.models import Customer
+from app.features.emails.service import send_email
 from app.features.orders.models import Order
 from app.worker import celery_app
 
@@ -17,7 +17,10 @@ logger = logging.getLogger(__name__)
     max_retries=3,
 )
 def send_order_confirmation(order_id: int) -> None:
-    """Email the customer a summary of their new order."""
+    """Email the customer a summary of their new order.
+
+    In demo mode the message is recorded in `sent_emails` instead of SMTP.
+    """
     with SessionLocal() as db:
         order = db.get(Order, order_id)
         if order is None:
@@ -25,9 +28,8 @@ def send_order_confirmation(order_id: int) -> None:
             return
         customer = db.get(Customer, order.customer_id)
         subject, text, html = render_confirmation(order, customer)
-
-    send_email(customer.email, subject, text, html)
-    logger.info("Sent confirmation for order %s to %s", order_id, customer.email)
+        send_email(db, customer, subject, text, html, order_id=order.id)
+    logger.info("Sent confirmation for order %s to customer %s", order_id, customer.id)
 
 
 def render_confirmation(order: Order, customer: Customer) -> tuple[str, str, str]:

@@ -5,6 +5,7 @@ from app.features.authors.models import Author
 from app.features.books.models import Book, book_categories
 from app.features.categories.models import Category
 from app.features.customers.models import Customer
+from app.features.emails.models import SentEmail
 from app.features.orders.models import Order, OrderItem
 
 __all__ = [
@@ -16,4 +17,5 @@ __all__ = [
     "Customer",
     "Order",
     "OrderItem",
+    "SentEmail",
 ]
