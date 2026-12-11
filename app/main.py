@@ -15,6 +15,7 @@ from app.features.authors.router import router as authors_router
 from app.features.books.router import router as books_router
 from app.features.categories.router import router as categories_router
 from app.features.customers.router import router as customers_router
+from app.features.demo.accounts import DEMO_PASSWORD
 from app.features.emails.router import router as emails_router
 from app.features.orders.router import router as orders_router
 from app.worker import broker_ping
@@ -28,19 +29,19 @@ All endpoints except `/auth` require a token; changing the catalog requires an
 admin account.
 """
 
-DEMO_DESCRIPTION = """
+DEMO_DESCRIPTION = f"""
 A small demo REST API for an online bookstore. **This is the public live demo.**
 
 **How to try it:** click **Authorize** and sign in with a demo account:
 `demo.customer1@example.com` … `demo.customer5@example.com` (customers) or
-`demo.admin@example.com` (admin). The password is shown on the demo's front
-page and in the README. Registration is off.
+`demo.admin@example.com` (admin), password `{DEMO_PASSWORD}`.
+Registration is off.
 
 Demo accounts have limits: no password changes, small orders, caps on what
 can be created, and admins may delete only what the demo created. A refused
 action answers `403` with the reason. **No real e-mail is ever sent:** the
 worker records each message, and `GET /emails` shows it. The data resets
-every few hours.
+every 6 hours.
 """
 
 TAGS_METADATA = [

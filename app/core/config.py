@@ -77,9 +77,10 @@ class Settings(BaseSettings):
     # (e.g. the GitHub Pages origin). In development, localhost is allowed too.
     CORS_ORIGINS: Annotated[list[str], NoDecode] = []
 
-    # Used by `python -m app.seed`
-    ADMIN_EMAIL: str = "admin@bookstore.dev"
-    ADMIN_PASSWORD: str = "admin12345"
+    # The owner's admin account (not a demo account), created by the seed and
+    # by every reset. From secrets only; leave empty to create no owner.
+    OWNER_EMAIL: str = ""
+    OWNER_PASSWORD: str = ""
 
     @field_validator("DATABASE_URL")
     @classmethod

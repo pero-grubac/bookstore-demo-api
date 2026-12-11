@@ -73,6 +73,23 @@ def delete(*keys: str) -> None:
         _failed("DELETE", exc)
 
 
+def delete_matching(pattern: str) -> int | None:
+    """Delete every key matching `pattern` (e.g. "books:*").
+
+    Returns how many were deleted, or None if Redis is not available.
+    """
+    if not _available():
+        return None
+    try:
+        keys = list(client.scan_iter(match=pattern, count=500))
+        if keys:
+            client.delete(*keys)
+    except redis.RedisError as exc:
+        _failed("SCAN/DELETE", exc)
+        return None
+    return len(keys)
+
+
 def ping() -> bool:
     if client is None:
         return False

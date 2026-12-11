@@ -10,8 +10,8 @@ set -euo pipefail
 API_URL="${API_URL:-http://localhost:8000}"
 MAILPIT_URL="${MAILPIT_URL:-http://localhost:8025}"
 PYTHON="${PYTHON:-python3}"
-EMAIL="ana.petrovic@example.com"
-PASSWORD="password123"
+EMAIL="demo.customer1@example.com"
+PASSWORD="bookstore-demo"
 
 step() { echo "==> $*"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }

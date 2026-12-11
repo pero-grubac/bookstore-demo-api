@@ -637,3 +637,4 @@ def test_swagger_description_explains_the_demo():
 
     assert "demo.admin@example.com" in main.DEMO_DESCRIPTION
     assert "Registration is off" in main.DEMO_DESCRIPTION
+    assert "password `bookstore-demo`" in main.DEMO_DESCRIPTION

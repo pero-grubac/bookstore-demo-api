@@ -19,8 +19,8 @@ from playwright.sync_api import Page, sync_playwright
 
 BASE_URL = os.getenv("API_URL", "http://localhost:8000")
 MAILPIT_URL = os.getenv("MAILPIT_URL", "http://localhost:8025")
-EMAIL = os.getenv("DEMO_EMAIL", "ana.petrovic@example.com")
-PASSWORD = os.getenv("DEMO_PASSWORD", "password123")
+EMAIL = os.getenv("DEMO_EMAIL", "demo.customer1@example.com")
+PASSWORD = os.getenv("DEMO_PASSWORD", "bookstore-demo")
 ROOT = Path(__file__).resolve().parent.parent
 OUT_DIR = ROOT / "screenshots"
 
