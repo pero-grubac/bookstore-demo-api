@@ -4,13 +4,14 @@ from decimal import Decimal
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.core import cache
 from app.core.exceptions import ConflictError, NotFoundError
+from app.core.masking import mask_email
+from app.features.books.cache import forget as forget_books
 from app.features.books.models import Book
-from app.features.books.service import cache_key as book_cache_key
 from app.features.customers.models import Customer
+from app.features.demo.service import Actor, check_order
 from app.features.orders.models import Order, OrderItem, OrderStatus
-from app.features.orders.schemas import OrderCreate
+from app.features.orders.schemas import OrderCreate, OrderRead
 
 ALLOWED_TRANSITIONS: dict[OrderStatus, set[OrderStatus]] = {
     OrderStatus.PENDING: {OrderStatus.PAID, OrderStatus.CANCELLED},
@@ -20,28 +21,51 @@ ALLOWED_TRANSITIONS: dict[OrderStatus, set[OrderStatus]] = {
 }
 
 
-def list_orders(db: Session, customer: Customer, skip: int, limit: int) -> list[Order]:
+def read_as(order: Order, reader: Customer) -> OrderRead:
+    """Admins see the customer's name and a masked e-mail address."""
+    data = OrderRead.model_validate(order)
+    if reader.is_admin:
+        data.customer.email = mask_email(data.customer.email)
+    return data
+
+
+def list_orders(
+    db: Session,
+    customer: Customer,
+    skip: int,
+    limit: int,
+    status: OrderStatus | None = None,
+) -> list[Order]:
     """Admins see all orders, customers only their own."""
     stmt = select(Order).order_by(Order.id.desc())
     if not customer.is_admin:
         stmt = stmt.where(Order.customer_id == customer.id)
+    if status is not None:
+        stmt = stmt.where(Order.status == status)
     return list(db.scalars(stmt.offset(skip).limit(limit)))
 
 
 def get_order(
     db: Session, order_id: int, customer: Customer, for_update: bool = False
 ) -> Order:
-    order = db.get(Order, order_id, with_for_update=for_update)
+    # Lock only the order row (its customer is joined into the same query).
+    lock = {"of": Order} if for_update else None
+    order = db.get(Order, order_id, with_for_update=lock)
     # Other customers' orders are reported as "not found" to avoid leaking ids.
     if order is None or (not customer.is_admin and order.customer_id != customer.id):
         raise NotFoundError(f"Order {order_id} not found")
     return order
 
 
-def create_order(db: Session, customer: Customer, data: OrderCreate) -> Order:
+def create_order(
+    db: Session, customer: Customer, data: OrderCreate, actor: Actor | None = None
+) -> Order:
     quantities: Counter[int] = Counter()
     for item in data.items:
         quantities[item.book_id] += item.quantity
+
+    # Demo limits first: they need no locks.
+    check_order(db, actor, quantities)
 
     # Lock the rows so two concurrent orders cannot oversell the same book.
     stmt = (
@@ -71,7 +95,7 @@ def create_order(db: Session, customer: Customer, data: OrderCreate) -> Order:
     db.add(order)
     db.commit()
     db.refresh(order)
-    cache.delete(*(book_cache_key(book_id) for book_id in quantities))
+    forget_books(*quantities)
     return order
 
 
@@ -91,7 +115,7 @@ def change_status(db: Session, order: Order, new_status: OrderStatus) -> Order:
     db.commit()
     db.refresh(order)
     if new_status == OrderStatus.CANCELLED:
-        cache.delete(*(book_cache_key(item.book_id) for item in order.items))
+        forget_books(*(item.book_id for item in order.items))
     return order
 
 

@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from sqlalchemy import Column, ForeignKey, Numeric, String, Table, Text
+from sqlalchemy import Column, ForeignKey, Numeric, String, Table, Text, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -32,6 +32,8 @@ class Book(Base):
     author_id: Mapped[int] = mapped_column(
         ForeignKey("authors.id", ondelete="RESTRICT"), index=True
     )
+    # Created by a demo account (only these may be deleted by one).
+    demo_created: Mapped[bool] = mapped_column(default=False, server_default=false())
 
     author: Mapped[Author] = relationship(lazy="joined")
     categories: Mapped[list[Category]] = relationship(

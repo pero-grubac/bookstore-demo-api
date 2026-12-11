@@ -1,3 +1,4 @@
+from decimal import Decimal
 from typing import Annotated, Literal
 
 from pydantic import field_validator, model_validator
@@ -15,8 +16,32 @@ class Settings(BaseSettings):
     # "production" turns on the startup checks below (Render sets it).
     ENVIRONMENT: Literal["development", "production"] = "development"
 
-    # Public live demo: no SMTP, e-mails are recorded in `sent_emails` instead.
+    # Public live demo: registration off, text rules, limits and caps, rate
+    # limits, and no SMTP (e-mails are recorded in `sent_emails` instead).
+    # Demo *accounts* (customers.is_demo) are restricted in any mode.
     DEMO_MODE: bool = False
+
+    # Demo limits (DEMO_MODE only). A "window" is the time between two resets
+    # of the demo data; the reset starts a new one.
+    DEMO_ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
+    DEMO_MAX_QUANTITY_PER_ITEM: int = 3
+    DEMO_MAX_ITEMS_PER_ORDER: int = 5
+    DEMO_MAX_OPEN_ORDERS_PER_ACCOUNT: int = 15
+    DEMO_MAX_ORDERS_PER_ACCOUNT: int = 40
+    DEMO_MAX_ORDERS_PER_IP: int = 10
+    DEMO_MAX_ORDERS_TOTAL: int = 200
+    DEMO_MAX_NEW_AUTHORS: int = 30
+    DEMO_MAX_NEW_BOOKS: int = 30
+    DEMO_MAX_NEW_CATEGORIES: int = 15
+    # What a demo admin may set on a book.
+    DEMO_MIN_STOCK: int = 10
+    DEMO_MAX_STOCK: int = 500
+    DEMO_MIN_PRICE: Decimal = Decimal("1.00")
+    DEMO_MAX_PRICE: Decimal = Decimal("200.00")
+    # Per client IP, in memory (one process).
+    DEMO_LOGIN_RATE_PER_MINUTE: int = 10
+    DEMO_WRITE_RATE_PER_MINUTE: int = 30
+    DEMO_MAX_BODY_BYTES: int = 16_384
 
     DATABASE_URL: str = (
         "postgresql+psycopg://bookstore:bookstore@localhost:5432/bookstore"

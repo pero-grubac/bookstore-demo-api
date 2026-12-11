@@ -6,12 +6,11 @@ from unittest.mock import MagicMock
 import pytest
 from sqlalchemy import func, select
 
-from app.core.config import settings
 from app.core.email import SmtpDisabledError, send_smtp
 from app.core.masking import mask_email
 from app.features.emails.models import SentEmail
 from app.features.orders import tasks
-from tests.conftest import TestingSession, register
+from tests.conftest import TestingSession, add_customer, auth
 
 
 @pytest.fixture(autouse=True)
@@ -24,11 +23,6 @@ def smtp_class(monkeypatch):
     smtp_class = MagicMock()
     monkeypatch.setattr("app.core.email.smtplib.SMTP", smtp_class)
     return smtp_class
-
-
-@pytest.fixture
-def demo_mode(monkeypatch):
-    monkeypatch.setattr(settings, "DEMO_MODE", True)
 
 
 def order_and_send(client, headers, book_id) -> dict:
@@ -95,21 +89,21 @@ def test_customer_reads_own_emails(client, customer_headers, book, demo_mode):
 
 
 def test_customer_cannot_read_other_customers_emails(
-    client, customer_headers, book, demo_mode
+    client, db, customer_headers, book, demo_mode
 ):
     order_and_send(client, customer_headers, book["id"])
     [email] = client.get("/emails", headers=customer_headers).json()
-    other = register(client, "other@example.com")
+    other = auth(add_customer(db, "other@example.com"))
 
     assert client.get("/emails", headers=other).json() == []
     assert client.get(f"/emails/{email['id']}", headers=other).status_code == 404
 
 
 def test_admin_reads_all_emails_with_addresses_masked(
-    client, customer_headers, admin_headers, book, demo_mode
+    client, db, customer_headers, admin_headers, book, demo_mode
 ):
     order_and_send(client, customer_headers, book["id"])
-    order_and_send(client, register(client, "other@example.com"), book["id"])
+    order_and_send(client, auth(add_customer(db, "other@example.com")), book["id"])
 
     response = client.get("/emails", headers=admin_headers)
 

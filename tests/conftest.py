@@ -17,7 +17,11 @@ from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
 
+from app.core.config import settings  # noqa: E402
 from app.core.database import Base, get_db  # noqa: E402
+from app.core.request_limits import limiter  # noqa: E402
+from app.core.security import create_access_token, hash_password  # noqa: E402
+from app.features.customers.models import Customer  # noqa: E402
 from app.features.customers.schemas import CustomerCreate  # noqa: E402
 from app.features.customers.service import create_customer  # noqa: E402
 from app.main import app  # noqa: E402
@@ -48,7 +52,48 @@ def queued_emails(monkeypatch):
     """Replace the Celery queue: tests need no broker; tasks are recorded."""
     task = MagicMock()
     monkeypatch.setattr("app.features.orders.router.send_order_confirmation", task)
+    monkeypatch.setattr("app.worker.broker_ping", lambda: True)
+    monkeypatch.setattr("app.worker._skip_until", 0.0)
     return task.delay
+
+
+@pytest.fixture(autouse=True)
+def fresh_rate_limits():
+    limiter.reset()
+    yield
+    limiter.reset()
+
+
+@pytest.fixture
+def demo_mode(monkeypatch):
+    """The live demo deployment (DEMO_MODE=true)."""
+    monkeypatch.setattr(settings, "DEMO_MODE", True)
+
+
+# Hashing is slow on purpose (Argon2); accounts made with add_customer share
+# one hash of PASSWORD.
+PASSWORD_HASH = hash_password(PASSWORD)
+
+
+def add_customer(
+    db, email: str, *, is_admin: bool = False, is_demo: bool = False
+) -> Customer:
+    customer = Customer(
+        email=email,
+        full_name=email.split("@")[0],
+        hashed_password=PASSWORD_HASH,
+        is_admin=is_admin,
+        is_demo=is_demo,
+    )
+    db.add(customer)
+    db.commit()
+    return customer
+
+
+def auth(customer: Customer) -> dict:
+    """Headers with a valid token for `customer`, without logging in."""
+    token = create_access_token(str(customer.id), demo=customer.is_demo)
+    return {"Authorization": f"Bearer {token}"}
 
 
 @pytest.fixture

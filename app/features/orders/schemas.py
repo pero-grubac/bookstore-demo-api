@@ -34,11 +34,21 @@ class OrderItemRead(BaseModel):
     unit_price: Decimal
 
 
+class OrderCustomer(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    full_name: str
+    # Masked (a***@example.com) when an admin reads the order.
+    email: str
+
+
 class OrderRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
     customer_id: int
+    customer: OrderCustomer
     status: OrderStatus
     total: Decimal
     created_at: datetime

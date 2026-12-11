@@ -9,6 +9,7 @@ from app.core import cache
 from app.core.config import Settings, settings
 from app.core.database import DbSession
 from app.core.exceptions import AppError, app_error_handler
+from app.core.request_limits import DemoRequestLimitsMiddleware
 from app.features.auth.router import router as auth_router
 from app.features.authors.router import router as authors_router
 from app.features.books.router import router as books_router
@@ -27,8 +28,23 @@ All endpoints except `/auth` require a token; changing the catalog requires an
 admin account.
 """
 
+DEMO_DESCRIPTION = """
+A small demo REST API for an online bookstore. **This is the public live demo.**
+
+**How to try it:** click **Authorize** and sign in with a demo account:
+`demo.customer1@example.com` … `demo.customer5@example.com` (customers) or
+`demo.admin@example.com` (admin). The password is shown on the demo's front
+page and in the README. Registration is off.
+
+Demo accounts have limits: no password changes, small orders, caps on what
+can be created, and admins may delete only what the demo created. A refused
+action answers `403` with the reason. **No real e-mail is ever sent:** the
+worker records each message, and `GET /emails` shows it. The data resets
+every few hours.
+"""
+
 TAGS_METADATA = [
-    {"name": "Auth", "description": "Registration and JWT login."},
+    {"name": "Auth", "description": "JWT login (and registration outside the demo)."},
     {"name": "Authors", "description": "Book authors."},
     {"name": "Books", "description": "The book catalog (details cached in Redis)."},
     {"name": "Categories", "description": "Book genres / categories."},
@@ -62,11 +78,13 @@ def add_cors(app: FastAPI, config: Settings) -> None:
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version="1.0.0",
-    description=DESCRIPTION,
+    description=DEMO_DESCRIPTION if settings.DEMO_MODE else DESCRIPTION,
     openapi_tags=TAGS_METADATA,
     swagger_ui_parameters={"persistAuthorization": True},
 )
 app.add_exception_handler(AppError, app_error_handler)
+# Added before CORS, so CORS is outermost and 429/413 answers are readable.
+app.add_middleware(DemoRequestLimitsMiddleware)
 add_cors(app, settings)
 
 for router in (

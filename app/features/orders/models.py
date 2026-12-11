@@ -7,6 +7,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
 from app.features.books.models import Book
+from app.features.customers.models import Customer
 
 
 class OrderStatus(enum.StrEnum):
@@ -39,6 +40,7 @@ class Order(Base):
     items: Mapped[list["OrderItem"]] = relationship(
         lazy="selectin", cascade="all, delete-orphan"
     )
+    customer: Mapped[Customer] = relationship(lazy="joined", innerjoin=True)
 
 
 class OrderItem(Base):
