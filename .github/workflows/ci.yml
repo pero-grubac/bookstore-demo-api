@@ -84,6 +84,97 @@ jobs:
           path: TestResults/*.xml
           if-no-files-found: ignore
 
+  # The live demo's reset (python -m app.seed reset) on real PostgreSQL and
+  # Redis: TRUNCATE ... RESTART IDENTITY, repeatable, and the cache cleared.
+  reset:
+    name: Demo data reset (PostgreSQL, Redis)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: bookstore
+          POSTGRES_PASSWORD: bookstore
+          POSTGRES_DB: bookstore
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U bookstore" --health-interval 2s
+          --health-timeout 5s --health-retries 30
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 2s
+          --health-timeout 5s --health-retries 30
+    env:
+      DATABASE_URL: postgresql+psycopg://bookstore:bookstore@localhost:5432/bookstore
+      REDIS_URL: redis://localhost:6379/0
+      DEMO_MODE: "true"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Migrate
+        run: alembic upgrade head
+
+      - name: Seed an empty database, then check it
+        run: |
+          python -m app.seed
+          python -m app.seed check
+
+      - name: Change data, reset with an owner account, check
+        env:
+          OWNER_EMAIL: owner@example.org
+          OWNER_PASSWORD: ci-only-owner-password
+        run: |
+          python - <<'EOF'
+          import redis
+          from sqlalchemy import text
+          from app.core.database import engine
+          with engine.begin() as conn:
+              conn.execute(text("UPDATE books SET stock = 1"))
+              conn.execute(text("DELETE FROM orders WHERE id = 1"))
+              conn.execute(text("INSERT INTO categories (name) VALUES ('Extra')"))
+          redis.Redis.from_url("redis://localhost:6379/0").set("books:1", "{}")
+          EOF
+          python -m app.seed reset --yes --require-owner | tee reset.log
+          grep -q "Cache: cleared 1 book entries" reset.log
+          python -m app.seed check
+
+      - name: Reset again (repeatable), check
+        env:
+          OWNER_EMAIL: owner@example.org
+          OWNER_PASSWORD: ci-only-owner-password
+        run: |
+          python -m app.seed reset --yes --require-owner
+          python -m app.seed check
+          python - <<'EOF'
+          from sqlalchemy import text
+          from app.core.database import engine
+          with engine.connect() as conn:
+              ids = conn.execute(text("SELECT min(id), max(id) FROM books")).one()
+              assert tuple(ids) == (1, 37), ids
+              owner = conn.execute(
+                  text("SELECT id FROM customers WHERE email = 'owner@example.org'")
+              ).scalar_one()
+              assert owner == 7, owner
+          EOF
+
+      - name: Refuses without the owner when it is required
+        run: |
+          if python -m app.seed reset --yes --require-owner; then
+            echo "::error::reset ran without OWNER_EMAIL/OWNER_PASSWORD"; exit 1
+          fi
+
   stack:
     name: Docker stack smoke test (PostgreSQL, Redis, Celery, Mailpit)
     runs-on: ubuntu-latest
@@ -109,7 +200,7 @@ jobs:
   release:
     name: Release (Docker image)
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, stack]
+    needs: [test, reset, stack]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
