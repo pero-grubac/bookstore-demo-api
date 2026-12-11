@@ -112,7 +112,7 @@ Render's own auto-deploy is off (`autoDeployTrigger: "off"`). CI deploys instead
   2. Run **Actions → CI → Run workflow** on `master` with **deploy** and **migrations applied** ticked.
 
   Migrations should stay backward compatible (add, don't drop or rename), because the old code keeps running until the new deploy is live.
-- The deploy job only knows that Render accepted the deploy. Follow the deploy itself on the service's Events page. A failed health check cancels it, and the previous version keeps running.
+- The deploy job only knows that Render accepted the deploy. Follow the deploy itself on the service's Events page. Render sends traffic to the new version only once its health check (`/health`) passes; if that doesn't happen within 15 minutes, Render cancels the deploy and keeps sending traffic to the running version ([Render: health checks](https://render.com/docs/health-checks), [deploys](https://render.com/docs/deploys)). Those pages don't exclude the free plan, but don't mention it either.
 - Each run of the deploy job is recorded in the `live-demo-api` environment; the latest successful one marks the commit that later runs compare with.
 - To deploy again without a code change, use the same **Run workflow** with **deploy** ticked.
 
@@ -212,7 +212,7 @@ Checked against the providers' documentation in December 2026. Plans change, so 
 | **Render Key Value** | One free instance per workspace. 25 MB, 50 connections, no persistence; Render may restart it at any time | On a restart the cache and any queued e-mail tasks are lost: those orders keep no confirmation e-mail. With memory full, `volatile-lru` evicts only cache keys (they have a TTL), never queued tasks |
 | **Neon** | 100 CU-hours per project a month, which is 400 hours at 0.25 CU. 1 GB storage, 5 GB egress a month. Compute suspends after 5 minutes idle and wakes in under a second | The API's health checks keep Neon awake while Render is awake, so Neon's hours follow Render's. When they run out, compute is suspended until next month: `/health` answers 503 and the demo stops. The data is kept |
 | **GitHub Pages** | 1 GB site, soft limit of 100 GB bandwidth a month | Over the limits GitHub may stop serving the site, or contact you |
-| **GitHub Actions** | Free for public repositories on GitHub-hosted runners | In a public repository, scheduled workflows are turned off after 60 days without repository activity: the resets stop (see below) |
+| **GitHub Actions** | Standard GitHub-hosted runners are free and unlimited in public repositories ([GitHub: hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)) | In a public repository, scheduled workflows are turned off after 60 days without repository activity: the resets stop (see below) |
 | **The demo's own caps** | 200 orders in total, 40 per account and 10 per IP between resets, plus the catalog caps (see [`config.py`](app/core/config.py)) | The API answers 403 "Demo limit reached … The demo resets every few hours." until the next reset |
 
 No keep-alive pings: the service is meant to sleep.
