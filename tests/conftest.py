@@ -1,9 +1,15 @@
 import os
 from unittest.mock import MagicMock
 
-# Configure the app for tests before it is imported: in-memory DB, no Redis.
+# Configure the app for tests before it is imported: in-memory DB, no Redis,
+# demo mode off (tests that need it switch it on), development CORS.
 os.environ["DATABASE_URL"] = "sqlite://"
 os.environ["REDIS_URL"] = ""
+os.environ["DEMO_MODE"] = "false"
+os.environ["ENVIRONMENT"] = "development"
+os.environ["CORS_ORIGINS"] = "https://frontend.example.org"
+# A test-only key, long enough for HS256 (no .env is needed to run the tests).
+os.environ["SECRET_KEY"] = "test-only-secret-key-for-the-unit-tests-0123456789"
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

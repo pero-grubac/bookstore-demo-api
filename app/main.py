@@ -1,11 +1,12 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response, status
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app import models  # noqa: F401  (registers all models)
 from app.core import cache
-from app.core.config import settings
+from app.core.config import Settings, settings
 from app.core.database import DbSession
 from app.core.exceptions import AppError, app_error_handler
 from app.features.auth.router import router as auth_router
@@ -15,6 +16,7 @@ from app.features.categories.router import router as categories_router
 from app.features.customers.router import router as customers_router
 from app.features.emails.router import router as emails_router
 from app.features.orders.router import router as orders_router
+from app.worker import broker_ping
 
 DESCRIPTION = """
 A small demo REST API for an online bookstore.
@@ -35,6 +37,28 @@ TAGS_METADATA = [
     {"name": "E-mails", "description": "E-mails the worker sent (demo outbox)."},
 ]
 
+# Any port on localhost, for a frontend running on the developer's machine.
+LOCALHOST_ORIGIN_REGEX = r"^http://(localhost|127\.0\.0\.1)(:\d+)?$"
+
+
+def add_cors(app: FastAPI, config: Settings) -> None:
+    """Allow browsers to call the API only from the configured origins.
+
+    The frontend sends a Bearer token, never cookies, so credentials stay off.
+    """
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=config.CORS_ORIGINS,
+        allow_origin_regex=(
+            LOCALHOST_ORIGIN_REGEX if config.ENVIRONMENT == "development" else None
+        ),
+        allow_methods=["GET", "POST", "PATCH", "DELETE"],
+        allow_headers=["Authorization", "Content-Type"],
+        allow_credentials=False,
+        max_age=600,
+    )
+
+
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version="1.0.0",
@@ -43,6 +67,7 @@ app = FastAPI(
     swagger_ui_parameters={"persistAuthorization": True},
 )
 app.add_exception_handler(AppError, app_error_handler)
+add_cors(app, settings)
 
 for router in (
     auth_router,
@@ -57,19 +82,33 @@ for router in (
 
 
 @app.get("/", include_in_schema=False)
-def root():
-    return RedirectResponse("/docs")
+def root(request: Request):
+    # An absolute URL, so it shows whether the proxy headers are trusted (https).
+    return RedirectResponse(request.url_for("swagger_ui_html"))
 
 
 @app.get("/health", include_in_schema=False)
-def health(db: DbSession) -> dict[str, str]:
+def health(db: DbSession, response: Response) -> dict[str, str]:
+    """Database, cache and broker status.
+
+    Only the database is essential: without it the answer is 503. Redis down
+    means no cache and no e-mails, but the API keeps working ("degraded").
+    """
     try:
         db.execute(text("SELECT 1"))
         database = "ok"
     except SQLAlchemyError:
         database = "unavailable"
-    return {
-        "status": "ok",
+    checks = {
         "database": database,
         "redis": "ok" if cache.ping() else "unavailable",
+        "broker": "ok" if broker_ping() else "unavailable",
     }
+    if database != "ok":
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        overall = "unavailable"
+    elif all(value == "ok" for value in checks.values()):
+        overall = "ok"
+    else:
+        overall = "degraded"
+    return {"status": overall, **checks}
