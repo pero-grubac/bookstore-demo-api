@@ -19,6 +19,7 @@ on:
       - "render.yaml"
       - ".dockerignore"
       - "docker-compose.yml"
+      - "docker-compose.demo.yml"
       - ".github/workflows/*.yml"
   pull_request:
     branches: [master]
@@ -35,8 +36,20 @@ on:
       - "render.yaml"
       - ".dockerignore"
       - "docker-compose.yml"
+      - "docker-compose.demo.yml"
       - ".github/workflows/*.yml"
+  # By hand: Actions -> CI -> Run workflow. Deploying from here is how a release
+  # with new migrations goes out, after the migrations workflow (DEPLOY.md).
   workflow_dispatch:
+    inputs:
+      deploy:
+        description: "Deploy master to Render after the checks"
+        type: boolean
+        default: false
+      migrations_applied:
+        description: "The migrations workflow has applied this release's migrations"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -182,6 +195,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Check the local demo's Compose file
+        run: docker compose -f docker-compose.demo.yml config --quiet
+
       - name: Start the stack
         run: docker compose up --build -d
 
@@ -196,6 +212,75 @@ jobs:
       - name: Stop the stack
         if: always()
         run: docker compose down -v
+
+  # Deploys the tested commit to Render through its deploy hook. Off until the
+  # repository variable RENDER_DEPLOY is "true". A commit whose migrations
+  # changed since the last deploy is not deployed: run the migrations workflow,
+  # then start this workflow by hand with "deploy" and "migrations applied".
+  deploy:
+    name: Deploy to Render
+    if: >-
+      vars.RENDER_DEPLOY == 'true' && github.ref == 'refs/heads/master' &&
+      (github.event_name == 'push' ||
+       (github.event_name == 'workflow_dispatch' && inputs.deploy))
+    needs: [test, reset, stack]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Each run is a GitHub deployment of this environment; the last successful
+    # one tells the next run which commit Render is on.
+    environment: live-demo-api
+    permissions:
+      contents: read
+      deployments: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check for migrations not yet applied
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MIGRATIONS_APPLIED: ${{ github.event_name == 'workflow_dispatch' && inputs.migrations_applied }}
+        run: |
+          if [ "$MIGRATIONS_APPLIED" = "true" ]; then
+            echo "Started by hand with 'migrations applied': not checked."
+            exit 0
+          fi
+          how="run the migrations workflow first, then Actions -> CI -> Run workflow on master with 'deploy' and 'migrations applied' ticked"
+          # The commit of the newest deployment whose latest status is success.
+          base=""
+          for row in $(gh api "repos/$GITHUB_REPOSITORY/deployments?environment=live-demo-api&per_page=30" \
+              --jq 'sort_by(.created_at) | reverse | .[] | "\(.id):\(.sha)"'); do
+            state=$(gh api "repos/$GITHUB_REPOSITORY/deployments/${row%%:*}/statuses?per_page=100" \
+              --jq 'sort_by(.created_at) | last | .state // ""')
+            if [ "$state" = "success" ]; then base="${row#*:}"; break; fi
+          done
+          if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            echo "::error::No earlier deploy to compare with: $how."
+            exit 1
+          fi
+          changed=$(git diff --name-only "$base" HEAD -- alembic/versions)
+          if [ -n "$changed" ]; then
+            echo "Migrations changed since the deployed commit $base:"
+            echo "$changed"
+            echo "::error::This commit has migrations that may not be applied yet: $how."
+            exit 1
+          fi
+          echo "No migration changes since the deployed commit $base."
+
+      - name: Call the Render deploy hook
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "::error::The repository secret RENDER_DEPLOY_HOOK_URL is not set"
+            exit 1
+          fi
+          case "$HOOK" in *\?*) sep="&" ;; *) sep="?" ;; esac
+          # ref: deploy exactly the commit these checks ran on.
+          curl --fail --silent --show-error --max-time 30 -X POST -o /dev/null \
+            "${HOOK}${sep}ref=${GITHUB_SHA}"
+          echo "Render accepted the deploy of $GITHUB_SHA; follow it on the service's Events page."
 
   release:
     name: Release (Docker image)
