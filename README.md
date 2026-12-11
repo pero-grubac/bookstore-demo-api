@@ -10,7 +10,7 @@
 ![Redis](https://img.shields.io/badge/Redis-7-FF4438?logo=redis&logoColor=white)
 ![Celery](https://img.shields.io/badge/Celery-5.7-37814A?logo=celery&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-23_passing-2EA44F?logo=pytest&logoColor=white)
+![Tests](https://img.shields.io/badge/tests-56_passing-2EA44F?logo=pytest&logoColor=white)
 
 **A REST API for an online bookstore: catalog, JWT accounts, orders that reserve stock, and confirmation emails sent by a background worker.**
 
@@ -86,14 +86,15 @@ After logging in, `GET /books` returns the catalog with authors and categories. 
 | | `GET /customers`, `GET /customers/{id}` | admin |
 | **Orders** | `POST /orders`, `GET /orders`, `GET /orders/{id}`, `POST /orders/{id}/cancel` | logged in (own orders) |
 | | `PATCH /orders/{id}/status` | admin |
+| **E-mails** | `GET /emails`, `GET /emails/{id}` | logged in (own e-mails; admins see all, addresses masked) |
 
-`GET /health` reports the database and Redis status. It is left out of Swagger.
+`GET /health` reports the database, Redis (cache) and broker status. It answers `503` only when the database is down; without Redis the API keeps working and reports `degraded`. It is left out of Swagger.
 
 ---
 
 ## 🗄️ Database
 
-PostgreSQL 17, with SQLAlchemy 2.0 models and Alembic migrations in [`alembic/versions/`](alembic/versions/).
+PostgreSQL 17, with SQLAlchemy 2.1 models and Alembic migrations in [`alembic/versions/`](alembic/versions/).
 
 | Table | Contains |
 |-------|----------|
@@ -104,8 +105,9 @@ PostgreSQL 17, with SQLAlchemy 2.0 models and Alembic migrations in [`alembic/ve
 | `customers` | Unique email, full name, Argon2 password hash, `is_admin` |
 | `orders` | Customer, `order_status` enum (`pending`, `paid`, `shipped`, `cancelled`), total, creation time |
 | `order_items` | Book, quantity, and the unit price at the time of the order |
+| `sent_emails` | E-mails recorded instead of sent in demo mode: customer, order, recipient, subject, text and HTML body, time |
 
-Constraint names follow a fixed naming convention, so migrations stay stable. The API container runs the migrations every time it starts.
+Constraint names follow a fixed naming convention, so migrations stay stable. In the local Docker setup the API container runs the migrations every time it starts (`MIGRATE_ON_START`); in production that is refused, and a manual workflow applies them.
 
 ```bash
 alembic revision --autogenerate -m "describe change"
@@ -120,10 +122,10 @@ alembic upgrade head
 |------------|-------|
 | Python 3.12 + FastAPI | REST API, dependency injection, OpenAPI and Swagger UI |
 | Pydantic v2 + pydantic-settings | Request and response models, configuration from the environment |
-| SQLAlchemy 2.0 + psycopg 3 | ORM models and queries on PostgreSQL |
+| SQLAlchemy 2.1 + psycopg 3 | ORM models and queries on PostgreSQL |
 | Alembic | Database migrations |
 | PostgreSQL 17 | Data |
-| Redis 7 | Book cache and Celery broker (separate databases) |
+| Redis 7 | Book cache and Celery broker (separate databases locally, one in the live demo) |
 | Celery 5 | Background worker for the confirmation emails |
 | Mailpit | SMTP server and web UI for emails in development |
 | PyJWT + pwdlib (Argon2) | Tokens and password hashing |
@@ -147,6 +149,7 @@ bookstore-demo-api/
 │   │   ├── books/
 │   │   ├── categories/
 │   │   ├── customers/
+│   │   ├── emails/               sent e-mails (demo outbox) and /emails
 │   │   └── orders/               + tasks.py: the confirmation email (Celery task)
 │   ├── models.py                 imports every model (used by Alembic)
 │   ├── seed.py                   demo accounts, catalog and orders
@@ -159,9 +162,13 @@ bookstore-demo-api/
 │   ├── take_screenshots.py       Playwright screenshots
 │   └── record_demo.py            Playwright demo video → MP4 + GIF
 ├── screenshots/                  images and the demo video used in this README
+├── docker/start.sh               starts the API, the worker, or both in one container
 ├── Dockerfile                    one image for both the API and the worker
 ├── docker-compose.yml            api, worker, db, redis, mailpit
-└── .github/workflows/ci.yml      CI/CD
+├── render.yaml                   Render Blueprint for the live demo
+└── .github/workflows/
+    ├── ci.yml                    CI/CD
+    └── migrate.yml               manual migrations of the live demo database
 ```
 
 ---
@@ -189,7 +196,7 @@ docker compose exec api python -m app.seed
 | Service | What it does | URL |
 |---------|--------------|-----|
 | `api` | FastAPI app; runs the migrations on start | http://localhost:8000/docs |
-| `worker` | Celery worker (same image as `api`) that sends the emails | `docker compose logs -f worker` |
+| `worker` | Celery worker (same image as `api`, solo pool) that sends the emails | `docker compose logs -f worker` |
 | `db` | PostgreSQL | `localhost:5432` |
 | `redis` | Cache and Celery broker | `localhost:6379` |
 | `mailpit` | Catches every outgoing email | http://localhost:8025 |
@@ -226,6 +233,14 @@ Each setting is taken from the first of these that has it: an environment variab
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `60` | Token lifetime |
 | `CACHE_TTL_SECONDS` | `60` | How long a book stays cached |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | `admin@bookstore.dev`, `admin12345` | Admin account created by the seed |
+| `ENVIRONMENT` | `development` | `production` requires a strong `SECRET_KEY` and an encrypted database connection, and refuses `MIGRATE_ON_START` |
+| `DEMO_MODE` | `false` | Public live demo: e-mails are recorded in `sent_emails`, SMTP is never used |
+| `CORS_ORIGINS` | – | Browser origins allowed to call the API, comma-separated; any `localhost` port is allowed in development |
+| `DATABASE_SSLMODE` | – | libpq SSL mode, e.g. `require` |
+| `DATABASE_PREPARED_STATEMENTS` | `true` | Set to `false` behind a transaction-mode pooler (PgBouncer) |
+| `DATABASE_POOL_SIZE`, `DATABASE_MAX_OVERFLOW` | `5`, `5` | Connection pool size |
+| `PORT` | `8000` | Port the API listens on in the container (Render sets it) |
+| `MIGRATE_ON_START` | `false` | Run `alembic upgrade head` before starting (the local compose file sets it) |
 
 ### 💻 Run the API and worker outside Docker
 
@@ -280,6 +295,9 @@ pre-commit install   # run them on every commit
 | Catalog | 10 | Login required, a book with its author and categories, customers can't change the catalog, filters, duplicate ISBN, partial updates, required fields can't be set to null, an author with books can't be deleted, `PATCH` for categories, `404` |
 | Orders | 5 | Stock reserved and total computed, an order that is out of stock leaves stock unchanged, cancelling returns stock, status flow enforced, customers only see their own orders |
 | Order emails | 3 | `POST /orders` queues the task with the order id; the task, run eagerly with `apply()`, sends the right email to a mocked SMTP server; a missing order sends nothing |
+| E-mail outbox | 11 | In demo mode the task records the e-mail and never touches SMTP (SMTP itself refuses); outside demo mode nothing is recorded; customers read only their own e-mails, admins all with masked addresses; address masking |
+| Health | 4 | All services up; Redis and broker down is `degraded` with `200`; database down is `503`; `/` redirects to an absolute Swagger URL |
+| Configuration | 18 | `postgres://` URLs, CORS origin parsing, production checks (secret key, SSL), pool and prepared-statement options, CORS allows only the configured origins (and localhost in development) |
 | Smoke test | – | On the real stack: health, `alembic check` on PostgreSQL, seed, `401` without a token, login, books, a new order, and its email arriving in Mailpit through the worker |
 
 The unit tests run on SQLite in memory, with Redis disabled and the Celery queue mocked, so they need no services. The smoke test covers everything those mocks replace.
