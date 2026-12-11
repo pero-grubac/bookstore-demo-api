@@ -20,6 +20,24 @@
 
 ---
 
+## 🌐 Live demo
+
+<!-- FRONTEND_URL and API_URL are replaced with the real addresses at launch. -->
+
+| | |
+|---|---|
+| 🛍️ **Bookshop** (the frontend, [bookstore-demo-web](https://github.com/pero-grubac/bookstore-demo-web)) | [FRONTEND_URL](FRONTEND_URL) |
+| 📖 **API docs** (Swagger UI) | [API_URL/docs](API_URL/docs) |
+
+- **Accounts:** `demo.customer1@example.com` … `demo.customer5@example.com` and `demo.admin@example.com`, all with the password **`bookstore-demo`**. The bookshop signs you in with one click; in Swagger, click **Authorize** and enter the e-mail as *username*.
+- **The first request can take about a minute.** The API runs on Render's free plan and sleeps after 15 minutes without visitors.
+- **The data resets every 6 hours**, so orders and edits disappear. Demo accounts have limits, and some actions are disabled. A `403` says why.
+- **No real e-mail is sent.** The worker records each message instead: read it in the bookshop's *My e-mails*, or with `GET /emails`.
+
+How it is hosted, for free, is in [DEPLOY.md](DEPLOY.md).
+
+---
+
 ## 📌 Project Overview
 
 **Bookstore API** is a small, clean FastAPI project built as a portfolio demo. Customers register, browse the catalog and place orders. The API checks and reserves stock in one transaction, answers right away, and leaves the confirmation email to a **Celery worker**. Everything runs with one `docker compose up`: the API, the worker, PostgreSQL, Redis, and Mailpit to catch the emails.
@@ -133,7 +151,8 @@ alembic upgrade head
 | pytest + httpx | Unit and API tests |
 | Playwright + ffmpeg | Screenshots and the demo video |
 | black, isort, flake8, pre-commit | Formatting and linting |
-| GitHub Actions | CI (lint, tests, Docker smoke test) and releases |
+| GitHub Actions | CI (lint, tests, Docker smoke test), deploys, migrations, the demo reset, releases |
+| Render, Neon, GitHub Pages | Hosting of the live demo, on free plans ([DEPLOY.md](DEPLOY.md)) |
 
 ---
 
@@ -165,10 +184,11 @@ bookstore-demo-api/
 ├── docker/start.sh               starts the API, the worker, or both in one container
 ├── Dockerfile                    one image for both the API and the worker
 ├── docker-compose.yml            api, worker, db, redis, mailpit
+├── docker-compose.demo.yml       the whole live demo locally, frontend included (project bs-demo)
 ├── render.yaml                   Render Blueprint for the live demo
-├── DEPLOY.md                     hosting the live demo: demo data and the reset
+├── DEPLOY.md                     hosting the live demo: setup, deploys, the reset, limits
 └── .github/workflows/
-    ├── ci.yml                    CI/CD
+    ├── ci.yml                    CI and deploys to Render
     ├── migrate.yml               manual migrations of the live demo database
     └── reset-demo.yml            resets the live demo data every 6 hours
 ```
@@ -271,6 +291,16 @@ celery -A app.worker:celery_app worker --loglevel=info
 
 Orders still work without a running worker. Their emails wait in Redis and go out once a worker starts.
 
+### 🌐 Run the whole live demo locally
+
+[`docker-compose.demo.yml`](docker-compose.demo.yml) starts the live demo's setup, frontend included, in demo mode, next to the development stack and without touching it:
+
+```bash
+docker compose -f docker-compose.demo.yml up --build   # needs bookstore-demo-web cloned next to this repo
+```
+
+The bookshop is then on http://localhost:18101 and Swagger on http://localhost:18100/docs. See [DEPLOY.md](DEPLOY.md#run-the-live-demo-locally).
+
 ### Reset the demo data
 ```bash
 docker compose exec api python -m app.seed reset --yes   # deletes ALL data, then seeds
@@ -328,13 +358,14 @@ Both scripts place a real order as the demo customer.
 
 ## ⚙️ CI/CD
 
-[`ci.yml`](.github/workflows/ci.yml) runs on pushes and pull requests to `master`, **but only when something that affects the build changes**: Python code, requirements, lint config, migrations, scripts, the Dockerfile, `docker-compose.yml`, or the workflow itself. README edits and screenshots do not start a run. It can also be started by hand.
+[`ci.yml`](.github/workflows/ci.yml) runs on pushes and pull requests to `master`, **but only when something that affects the build changes**: Python code, requirements, lint config, migrations, scripts, the Dockerfile, the Compose files, `render.yaml`, or the workflows. README edits and screenshots do not start a run. It can also be started by hand, optionally with a deploy.
 
 | Job | Runner | Steps |
 |-----|--------|-------|
 | **Lint & unit tests** | `ubuntu-latest` | black, isort and flake8 checks, pytest, test report as an artifact |
 | **Demo data reset** | `ubuntu-latest` | On PostgreSQL and Redis service containers: migrations, seed and `check`; then changed data reset twice with an owner account (`TRUNCATE … RESTART IDENTITY`, cached books cleared), `check` after each; a reset without the required owner fails |
-| **Docker stack smoke test** | `ubuntu-latest` | `docker compose up --build`, then [`smoke_test.sh`](scripts/smoke_test.sh): migrations, seed, login, an order, and the worker's email in Mailpit. Prints the service logs on failure |
+| **Docker stack smoke test** | `ubuntu-latest` | Checks `docker-compose.demo.yml`, then `docker compose up --build` and [`smoke_test.sh`](scripts/smoke_test.sh): migrations, seed, login, an order, and the worker's email in Mailpit. Prints the service logs on failure |
+| **Deploy to Render** | `ubuntu-latest` | Only on `master` with the variable `RENDER_DEPLOY=true`, after the other jobs pass: calls Render's deploy hook for the tested commit. Refuses a commit whose migrations changed since the last deploy until the migrations workflow has run ([DEPLOY.md](DEPLOY.md#deploying-changes)) |
 | **Release** | `ubuntu-latest` | Only for tags `v*`, after the other jobs pass: builds the image, pushes it to GitHub Container Registry (`ghcr.io`), and creates a GitHub release with generated notes |
 
 A newer push to the same branch cancels the run still in progress.
