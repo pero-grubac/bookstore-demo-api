@@ -1,0 +1,71 @@
+name: Reset live demo data
+
+# Replaces all data in the live demo database with the demo data
+# (`python -m app.seed reset`), every 6 hours and on demand. It talks only to
+# the database: it never calls Render and never wakes the API. The API's book
+# cache (Render Key Value, internal only) is not reachable from here; its
+# entries expire within CACHE_TTL_SECONDS.
+#
+# Scheduled runs use the default branch (master). GitHub disables schedules
+# in a public repository after 60 days without activity; re-enable them in
+# the Actions tab (see DEPLOY.md).
+on:
+  schedule:
+    - cron: "17 */6 * * *" # 00:17, 06:17, 12:17, 18:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Shared with the migrations workflow: never reset during a migration.
+concurrency:
+  group: live-demo-database
+  cancel-in-progress: false
+
+env:
+  PYTHON_VERSION: "3.12.16"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  reset:
+    name: Reset demo data
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: live-demo-reset
+    env:
+      # Neon *direct* connection string (not the -pooler one).
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      DATABASE_SSLMODE: require
+      OWNER_EMAIL: ${{ secrets.OWNER_EMAIL }}
+      OWNER_PASSWORD: ${{ secrets.OWNER_PASSWORD }}
+      # This is the live demo database (the reset refuses anything else).
+      DEMO_MODE: "true"
+      # The cache is not reachable from GitHub; skip it.
+      REDIS_URL: ""
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Check the secrets are set
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::DATABASE_URL is not set in the live-demo-reset environment"
+            exit 1
+          fi
+
+      # Fails (and changes nothing) if the database is not migrated to the
+      # code's revision, or if OWNER_EMAIL / OWNER_PASSWORD are missing.
+      - name: Reset
+        run: python -m app.seed reset --yes --require-owner
+
+      - name: Check
+        run: python -m app.seed check

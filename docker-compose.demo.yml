@@ -1,0 +1,92 @@
+# The whole live demo on your machine: the API and worker in one container
+# (as on Render), PostgreSQL, Valkey and the frontend, in demo mode.
+#
+#   docker compose -f docker-compose.demo.yml up --build
+#
+# Then open http://localhost:18101 (frontend) or http://localhost:18100/docs.
+# The frontend is built from ../bookstore-demo-web (set WEB_DIR to change it).
+#
+# It has its own project name (bs-demo), images, volume and ports, so it runs
+# next to the development stack (docker-compose.yml) without touching it.
+# Remove everything it created with:
+#
+#   docker compose -f docker-compose.demo.yml down -v
+#   docker image rm bs-demo-api bs-demo-web
+#
+# See DEPLOY.md, "Run the live demo locally".
+name: bs-demo
+
+x-demo-env: &demo-env
+  # Local only: production requires an encrypted database connection.
+  ENVIRONMENT: development
+  DEMO_MODE: "true"
+  DATABASE_URL: postgresql+psycopg://bookstore:bookstore@db:5432/bookstore
+  # One database for the cache and the broker, as on Render Key Value.
+  REDIS_URL: redis://kv:6379/0
+  CELERY_BROKER_URL: redis://kv:6379/0
+  # A local, public value: never use it anywhere else.
+  SECRET_KEY: bs-demo-local-only-not-a-secret-key-000000
+  # Optional: your own admin account, as on the live demo.
+  OWNER_EMAIL: ${OWNER_EMAIL:-}
+  OWNER_PASSWORD: ${OWNER_PASSWORD:-}
+
+services:
+  # Migrates and seeds an empty database, then exits. On Render this is the
+  # job of the migrations and reset workflows.
+  init:
+    build: .
+    image: bs-demo-api
+    command: ["sh", "-c", "alembic upgrade head && python -m app.seed"]
+    environment: *demo-env
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # uvicorn and the Celery worker in one container (docker/start.sh all).
+  api:
+    image: bs-demo-api
+    pull_policy: never
+    environment: *demo-env
+    ports:
+      - "127.0.0.1:${BS_DEMO_API_PORT:-18100}:8000"
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      kv:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ${WEB_DIR:-../bookstore-demo-web}
+      args:
+        VITE_API_URL: http://localhost:${BS_DEMO_API_PORT:-18100}
+    image: bs-demo-web
+    ports:
+      - "127.0.0.1:${BS_DEMO_WEB_PORT:-18101}:8080"
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: bookstore
+      POSTGRES_PASSWORD: bookstore
+      POSTGRES_DB: bookstore
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bookstore -d bookstore"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Render Key Value runs Valkey 8.
+  kv:
+    image: valkey/valkey:8
+    command: ["valkey-server", "--maxmemory", "25mb", "--maxmemory-policy", "volatile-lru"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  db:

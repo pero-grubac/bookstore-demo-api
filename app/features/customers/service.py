@@ -2,9 +2,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ConflictError, NotFoundError
+from app.core.masking import mask_email
 from app.core.security import hash_password, verify_password
 from app.features.customers.models import Customer
-from app.features.customers.schemas import CustomerCreate, CustomerUpdate
+from app.features.customers.schemas import (
+    CustomerCreate,
+    CustomerRead,
+    CustomerUpdate,
+)
+from app.features.demo.service import deny_demo_account
 
 # Verifying against a dummy hash keeps login timing the same for unknown emails.
 _DUMMY_HASH = hash_password("dummy-password")
@@ -14,9 +20,19 @@ def get_by_email(db: Session, email: str) -> Customer | None:
     return db.scalar(select(Customer).where(Customer.email == email.lower()))
 
 
-def list_customers(db: Session, skip: int, limit: int) -> list[Customer]:
+def read_as(customer: Customer, reader: Customer) -> CustomerRead:
+    """A demo admin sees other customers' addresses masked."""
+    data = CustomerRead.model_validate(customer)
+    if reader.is_demo and customer.id != reader.id:
+        data.email = mask_email(data.email)
+    return data
+
+
+def list_customers(
+    db: Session, reader: Customer, skip: int, limit: int
+) -> list[CustomerRead]:
     stmt = select(Customer).order_by(Customer.id).offset(skip).limit(limit)
-    return list(db.scalars(stmt))
+    return [read_as(customer, reader) for customer in db.scalars(stmt)]
 
 
 def get_customer(db: Session, customer_id: int) -> Customer:
@@ -46,6 +62,8 @@ def create_customer(
 def update_customer(db: Session, customer: Customer, data: CustomerUpdate) -> Customer:
     changes = data.model_dump(exclude_unset=True)
     if "password" in changes:
+        # Shared accounts: one visitor must not lock the others out.
+        deny_demo_account(customer, "demo accounts can't change their password")
         customer.hashed_password = hash_password(changes.pop("password"))
     for field, value in changes.items():
         setattr(customer, field, value)

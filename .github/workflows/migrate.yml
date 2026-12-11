@@ -1,0 +1,59 @@
+name: Migrate live demo database
+
+# Applies Alembic migrations to the live demo database. Started by hand only;
+# the API never migrates on startup in production. The `live-demo-database`
+# environment requires the owner's approval and allows only `master`.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-demo-database
+  cancel-in-progress: false
+
+env:
+  PYTHON_VERSION: "3.12.16"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  migrate:
+    name: alembic upgrade head
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: live-demo-database
+    env:
+      # Neon *direct* connection string (not the -pooler one).
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      DATABASE_SSLMODE: require
+      # Disables caching; the settings require nothing else for migrations.
+      REDIS_URL: ""
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Check the secret is set
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::DATABASE_URL is not set in the live-demo-database environment"
+            exit 1
+          fi
+
+      - name: Revision before
+        run: alembic current
+
+      - name: Upgrade
+        run: alembic upgrade head
+
+      - name: Revision after
+        run: alembic current

@@ -4,7 +4,15 @@ from email.message import EmailMessage
 from app.core.config import settings
 
 
-def send_email(to: str, subject: str, text: str, html: str | None = None) -> None:
+class SmtpDisabledError(RuntimeError):
+    """Raised when something tries to use SMTP while demo mode is on."""
+
+
+def send_smtp(to: str, subject: str, text: str, html: str | None = None) -> None:
+    # Second line of defence: the demo must never send real e-mail.
+    if settings.DEMO_MODE:
+        raise SmtpDisabledError("SMTP is disabled in demo mode")
+
     message = EmailMessage()
     message["From"] = settings.MAIL_FROM
     message["To"] = to

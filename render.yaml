@@ -1,0 +1,64 @@
+# Render Blueprint for the public live demo: one free web service running the
+# API and the Celery worker (docker/start.sh), plus a free Key Value instance
+# used as the cache and the Celery broker. See DEPLOY.md.
+#
+# Values marked `sync: false` are entered in the Render dashboard when the
+# Blueprint is created; Render never reads them from this file.
+services:
+  - type: web
+    name: bookstore-demo-api
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: master
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    # Deploys are started by CI through the deploy hook, never on every push.
+    autoDeployTrigger: "off"
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      # The public demo: demo accounts, limits, no real e-mail.
+      - key: DEMO_MODE
+        value: "true"
+      - key: SECRET_KEY
+        generateValue: true
+      # Neon pooled connection string (host ends in -pooler).
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_SSLMODE
+        value: require
+      # Neon's pooler runs PgBouncer in transaction mode.
+      - key: DATABASE_PREPARED_STATEMENTS
+        value: "false"
+      - key: DATABASE_POOL_SIZE
+        value: "3"
+      - key: DATABASE_MAX_OVERFLOW
+        value: "2"
+      # One logical database for the cache and the broker; keys don't collide.
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: bookstore-demo-kv
+          property: connectionString
+      - key: CELERY_BROKER_URL
+        fromService:
+          type: keyvalue
+          name: bookstore-demo-kv
+          property: connectionString
+      # Exact frontend origin, e.g. https://<user>.github.io (no path).
+      - key: CORS_ORIGINS
+        sync: false
+      # Render's proxy sits in front of the service; trust its X-Forwarded-*.
+      - key: FORWARDED_ALLOW_IPS
+        value: "*"
+
+  - type: keyvalue
+    name: bookstore-demo-kv
+    plan: free
+    region: frankfurt
+    # Internal URL only: no external connections are allowed.
+    ipAllowList: []
+    # Only cache keys carry a TTL, so only they can be evicted, never the queue.
+    maxmemoryPolicy: volatile-lru
